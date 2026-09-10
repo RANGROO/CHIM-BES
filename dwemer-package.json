@@ -1,0 +1,9 @@
+{
+    "schema_version": 4,
+    "name": "CHIM-BES",
+    "version": "1.0.0",
+    "description": "Lets CHIM NPCs comment when Breakable Equipment System breaks their gear in combat.",
+    "server": {
+        "mutable_paths": []
+    }
+}
