@@ -15,7 +15,8 @@
   "hooks": [
     "dialogue.context.sections",
     "game.event.recorded",
-    "plugin.turn.requested"
+    "plugin.turn.requested",
+    "plugin.turn.completed"
   ],
 
   "settings": {

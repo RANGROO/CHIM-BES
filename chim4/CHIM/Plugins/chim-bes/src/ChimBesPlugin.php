@@ -6,7 +6,8 @@
  * The game half (Scripts/Source/bes_chim.psc) sends plugin.chim-bes.gear_broken when the player's or a follower's
  * gear breaks, plugin.chim-bes.fight markers when such a follower starts or ends a fight, and asks for an
  * after-battle turn. This class keeps each actor's broken gear for the current fight in the save-aware store,
- * adds it to NPC prompts with the combat-banter rules, and answers the after-battle turn.
+ * adds it to NPC prompts with the combat-banter rules, answers the after-battle turn, and clears the speaker's list
+ * once that turn is spoken.
  */
 declare(strict_types=1);
 
@@ -15,6 +16,7 @@ namespace ChimBes;
 use Chim\Managers\PluginManager\Api\Hooks;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\Payload\GameEventRecordedEvent;
+use Chim\Managers\PluginManager\Api\Payload\TurnCompletedEvent;
 use Chim\Managers\PluginManager\Api\Payload\TurnRequestedPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use Chim\Managers\PluginManager\Api\PluginInterface;
@@ -27,6 +29,8 @@ final class ChimBesPlugin implements PluginInterface
     private const FIGHT_EVENT = 'plugin.chim-bes.fight';
     // Save-aware store keys: gear.<character id>, or gear.player.
     private const KEY_PREFIX = 'gear.';
+    // Save-aware store keys of after-battle turns answered but not yet ended: turn.<turn id>.
+    private const TURN_PREFIX = 'turn.';
     // gamets counts game days times 10,000,000. A list older than two game hours belongs to a fight long over.
     private const STALE_GAMETS = 2 * 10000000 / 24;
     // The turn kinds that count as combat chatter: combat shouts, idle lines and companion comments after a fight.
@@ -39,6 +43,7 @@ final class ChimBesPlugin implements PluginInterface
         $registrar->on(Hooks::GAME_EVENT_RECORDED, fn (GameEventRecordedEvent $event) => $this->recordEvent($context, $event));
         $registrar->promptSection('broken_gear', fn (ContextSectionsPayload $turn): array => $this->sectionLines($context, $turn), after: 'nearby_actors');
         $registrar->filter(Hooks::PLUGIN_TURN_REQUESTED, fn (TurnRequestedPayload $turn): TurnRequestedPayload => $this->answerTurn($context, $turn));
+        $registrar->on(Hooks::PLUGIN_TURN_COMPLETED, fn (TurnCompletedEvent $done) => $this->turnEnded($context, $done));
     }
 
     /**
@@ -141,9 +146,10 @@ final class ChimBesPlugin implements PluginInterface
 
     /**
      * Answers the after-battle turn the game half asks for with CHIM_API.RequestTurn: one short line about the
-     * ruined gear, then the speaker's list is cleared up to the turn's game time. Skips it when Comment After Battle
-     * Ends is off. The game itself skips the turn while the player is still fighting (it is asked for without
-     * inCombat); the list then stays until the next fight starts or it is two game hours old.
+     * ruined gear. Skips it when Comment After Battle Ends is off. The list is cleared only once the line is spoken
+     * (turnEnded), since the server can still skip an answered turn as busy. The game half asks about 35 seconds
+     * after the fight, past CHIM's own post-combat comment; a turn the game or the server skips leaves the list until
+     * the next fight starts or it is two game hours old.
      */
     private function answerTurn(PluginContext $context, TurnRequestedPayload $turn): TurnRequestedPayload
     {
@@ -164,12 +170,37 @@ final class ChimBesPlugin implements PluginInterface
         if ($items === '') {
             return $turn->skip('no_broken_gear');
         }
-        $store->set($key, self::clearedState($state, $turn->gamets));
+        // Remembered until plugin.turn.completed says how this turn ended.
+        $store->set(self::TURN_PREFIX . $turn->turnId, ['key' => $key, 'gamets' => $turn->gamets]);
 
         return $turn->speak(
             "The fight just ended. Your {$items} did not survive that fight. Make one short in-character comment about winning or surviving while complaining about that ruined gear. Do not mention mods, meters, or game menus.",
             ['situation' => "The fight is over. {$turn->speakerName}'s {$items} broke during it.", 'max_words' => 30],
         );
+    }
+
+    /**
+     * Clears the speaker's list up to the after-battle turn's game time once that turn was spoken. A skipped, failed or
+     * expired turn only forgets the turn. Runs in the plugin-events worker, once per turn.
+     */
+    private function turnEnded(PluginContext $context, TurnCompletedEvent $done): void
+    {
+        if ($done->eventType !== self::FIGHT_EVENT) {
+            return;
+        }
+        $playthrough = $context->core()->playthrough();
+        if ($playthrough === null || $playthrough['id'] !== $done->playthroughId) {
+            return;
+        }
+        $store = $context->saveStore();
+        $pending = $store->get(self::TURN_PREFIX . $done->turnId, null);
+        if (!is_array($pending) || !is_string($pending['key'] ?? null)) {
+            return;
+        }
+        $store->delete(self::TURN_PREFIX . $done->turnId);
+        if ($done->status === TurnCompletedEvent::SPOKEN) {
+            $store->set($pending['key'], self::clearedState(self::storedState($store->get($pending['key'], null)), (int) ($pending['gamets'] ?? 0)));
+        }
     }
 
     /**

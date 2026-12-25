@@ -144,12 +144,28 @@ Function NotifyAfterBattle(Actor akActor) Global
 	String itemList = JoinItemNames(names)
 	SendFightMarker(akActor, "ended")
 
-	; The game skips the turn while someone else talks; the server half skips it when Comment After Battle Ends is off.
-	; inCombat is False on purpose: CHIM also skips the turn while the player is still fighting, so a follower does not
-	; complain mid-battle. The server list then stays until the next fight starts or it is two game hours old.
-	If CHIM_API.GetPluginSettingBool("chim-bes", "after_battle", True)
-		CHIM_API.RequestTurn(akActor, "plugin.chim-bes.fight", "{\"phase\":\"ended\",\"items\":\"" + JsonText(itemList) + "\"}", False)
+	If !CHIM_API.GetPluginSettingBool("chim-bes", "after_battle", True)
+		Return
 	EndIf
+	; CHIM skips a turn asked for without inCombat while its own post-combat comment is coming (comment_owned): until the
+	; player and the followers have been out of combat for 3 seconds, and then while that comment is written and played.
+	; The server then refuses another unprompted line for dialogue.unprompted.min_gap_seconds (30 by default). This global
+	; script has no form to hear CHIM_PluginTurnResult and retry, so it waits 35 seconds and asks once, and only if the
+	; actor is alive, out of combat and has not started a new fight (ClearBrokenThisCombat drops the wait mark).
+	; inCombat stays False, so a follower never complains mid-battle. The game and the server can still skip the turn
+	; (someone talks, the unprompted-line cap, Comment After Battle Ends off); the server list then stays until the next
+	; fight starts or it is two game hours old. The wait holds BES's OnCombatStateChanged, so BES's 5-second clean-up
+	; timer for this follower starts 35 seconds later.
+	StorageUtil.SetFloatValue(akActor, "bes_ChimAfterBattleWait", now)
+	Utility.Wait(35.0)
+	If StorageUtil.GetFloatValue(akActor, "bes_ChimAfterBattleWait") != now
+		Return
+	EndIf
+	StorageUtil.UnsetFloatValue(akActor, "bes_ChimAfterBattleWait")
+	If akActor.IsDead() || akActor.IsInCombat()
+		Return
+	EndIf
+	CHIM_API.RequestTurn(akActor, "plugin.chim-bes.fight", "{\"phase\":\"ended\",\"items\":\"" + JsonText(itemList) + "\"}", False)
 EndFunction
 
 Function ClearBrokenThisCombat(Actor akActor) Global
@@ -157,6 +173,8 @@ Function ClearBrokenThisCombat(Actor akActor) Global
 		Return
 	EndIf
 	StorageUtil.StringListClear(akActor, "bes_ChimBrokenThisCombat")
+	; A new fight cancels an after-battle turn still waiting in NotifyAfterBattle.
+	StorageUtil.UnsetFloatValue(akActor, "bes_ChimAfterBattleWait")
 	; Only actors whose gear broke have a server list to clear, so enemies send nothing.
 	If StorageUtil.GetIntValue(akActor, "bes_ChimServerState") == 0 || !IsCHIMLoaded()
 		Return
