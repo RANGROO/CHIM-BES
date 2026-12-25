@@ -47,7 +47,7 @@ The steps above are for CHIM (Legacy). `chim4/` holds an optional CHIM version o
 - `chim4/CHIM/Plugins/chim-bes/` — the CHIM server plugin (`plugin.json` and PHP). See its [README](chim4/CHIM/Plugins/chim-bes/README.md).
 - `chim4/Scripts/Source/bes_chim.psc` — a CHIM version of `bes_chim` that talks to `CHIM_API` instead of `AIAgentFunctions`.
 
-Install for CHIM:
+There is no CHIM release zip yet, so CHIM players install from the `chim4/` folder of this repository:
 
 1. Install the Skyrim patch (`BES-CHIM-Patch.zip`) as before, below Breakable Equipment System. It holds the patched BES scripts.
 2. Compile `chim4/Scripts/Source/bes_chim.psc` into `chim4/Scripts/bes_chim.pex`. Import CHIM's `CHIM_API.psc`, PapyrusUtil and the SKSE sources. Do not ship `CHIM_API.pex`.

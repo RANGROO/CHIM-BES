@@ -147,9 +147,9 @@ final class ChimBesPlugin implements PluginInterface
     /**
      * Answers the after-battle turn the game half asks for with CHIM_API.RequestTurn: one short line about the
      * ruined gear. Skips it when Comment After Battle Ends is off. The list is cleared only once the line is spoken
-     * (turnEnded), since the server can still skip an answered turn as busy. The game half asks about 35 seconds
-     * after the fight, past CHIM's own post-combat comment; a turn the game or the server skips leaves the list until
-     * the next fight starts or it is two game hours old.
+     * (turnEnded), since the server can still skip an answered turn as busy. The game half asks about 37 seconds
+     * after the follower's fight ends, past CHIM's own post-combat comment; a turn the game or the server skips
+     * leaves the list until the next fight starts or it is two game hours old.
      */
     private function answerTurn(PluginContext $context, TurnRequestedPayload $turn): TurnRequestedPayload
     {
@@ -181,7 +181,7 @@ final class ChimBesPlugin implements PluginInterface
 
     /**
      * Clears the speaker's list up to the after-battle turn's game time once that turn was spoken. A skipped, failed or
-     * expired turn only forgets the turn. Runs in the plugin-events worker, once per turn.
+     * expired turn only forgets the turn. Runs in the plugin-events worker, at least once per turn, so it is safe to repeat.
      */
     private function turnEnded(PluginContext $context, TurnCompletedEvent $done): void
     {
@@ -197,10 +197,11 @@ final class ChimBesPlugin implements PluginInterface
         if (!is_array($pending) || !is_string($pending['key'] ?? null)) {
             return;
         }
-        $store->delete(self::TURN_PREFIX . $done->turnId);
+        // Clear first, then forget the turn: a retry after a failure between the two finds the turn and clears again.
         if ($done->status === TurnCompletedEvent::SPOKEN) {
             $store->set($pending['key'], self::clearedState(self::storedState($store->get($pending['key'], null)), (int) ($pending['gamets'] ?? 0)));
         }
+        $store->delete(self::TURN_PREFIX . $done->turnId);
     }
 
     /**

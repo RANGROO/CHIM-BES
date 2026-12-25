@@ -63,12 +63,18 @@ String Function JsonText(String asText) Global
 EndFunction
 
 ; Sends one plugin.chim-bes.fight marker for akActor. The server half uses it to start or close the actor's broken-gear list.
-Function SendFightMarker(Actor akActor, String asPhase) Global
+; Each payload is one whole literal: Papyrus may return a bare "started" or "ended" in another script's letter case,
+; and the server checks the phase case-sensitively.
+Function SendFightMarker(Actor akActor, Bool abStarted) Global
 	Actor[] actors = new Actor[1]
 	actors[0] = akActor
 	String[] roles = new String[1]
 	roles[0] = "fighter"
-	CHIM_API.SendContextEvent("plugin.chim-bes.fight", actors, roles, "{\"phase\":\"" + asPhase + "\"}")
+	String payload = "{\"phase\":\"ended\"}"
+	If abStarted
+		payload = "{\"phase\":\"started\"}"
+	EndIf
+	CHIM_API.SendContextEvent("plugin.chim-bes.fight", actors, roles, payload)
 EndFunction
 
 Function RememberBrokenItem(Actor akActor, String asItemName) Global
@@ -136,13 +142,15 @@ Function NotifyAfterBattle(Actor akActor) Global
 
 	Float now = Utility.GetCurrentRealTime()
 	Float last = StorageUtil.GetFloatValue(akActor, "bes_ChimAfterBattleTime")
-	If last > 0.0 && now - last < 20.0
+	; GetCurrentRealTime restarts at 0 with the game, but the stored time stays in the co-save. A stored time later than
+	; now is from an earlier session and does not throttle.
+	If last > 0.0 && now >= last && now - last < 20.0
 		Return
 	EndIf
 	StorageUtil.SetFloatValue(akActor, "bes_ChimAfterBattleTime", now)
 
 	String itemList = JoinItemNames(names)
-	SendFightMarker(akActor, "ended")
+	SendFightMarker(akActor, False)
 
 	If !CHIM_API.GetPluginSettingBool("chim-bes", "after_battle", True)
 		Return
@@ -180,5 +188,5 @@ Function ClearBrokenThisCombat(Actor akActor) Global
 		Return
 	EndIf
 	StorageUtil.UnsetIntValue(akActor, "bes_ChimServerState")
-	SendFightMarker(akActor, "started")
+	SendFightMarker(akActor, True)
 EndFunction

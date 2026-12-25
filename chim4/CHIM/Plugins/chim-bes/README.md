@@ -16,9 +16,10 @@ Equipment System breaks their gear. Enemies are ignored.
 3. While someone's gear is broken this fight, every NPC prompt gets a `broken_gear` section: the
    equipment rules, who broke what this fight, and, for a combat shout, idle line or companion comment
    of an NPC whose gear broke, a hint that it may mention it. With no broken gear the section is left out.
-4. When a follower with broken gear leaves combat, the game waits 35 seconds and then asks for an
-   after-battle turn. The server half answers with one short line and clears that follower's list once
-   the line is spoken. A new fight clears it too, and cancels a turn still waiting.
+4. When a follower with broken gear leaves combat, the game waits about 37 seconds (BES waits 2, then
+   `bes_chim` waits 35) and then asks for an after-battle turn. The server half answers with one short
+   line and clears that follower's list once the line is spoken. A new fight clears it too, and cancels
+   a turn still waiting.
 5. The wait lets CHIM's own post-combat comment go first. CHIM skips a plugin turn while that comment is
    coming (`comment_owned`), and the server keeps a gap between unprompted lines (30 seconds by
    default, setting "Gap between unprompted lines"). CHIM also skips the turn while the player is
