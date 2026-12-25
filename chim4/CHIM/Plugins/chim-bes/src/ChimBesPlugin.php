@@ -43,7 +43,8 @@ final class ChimBesPlugin implements PluginInterface
 
     /**
      * Updates the broken-gear lists from the game half's events. Runs in the plugin-events worker, at least once per
-     * event, so every change is safe to repeat.
+     * event and possibly late or out of order, so every change is safe to repeat and compares game times: a break at
+     * or before the list's last clear (a fight start or an after-battle line) is never added back.
      */
     private function recordEvent(PluginContext $context, GameEventRecordedEvent $event): void
     {
@@ -66,48 +67,48 @@ final class ChimBesPlugin implements PluginInterface
             if ($key === null) {
                 continue;
             }
+            $state = self::storedState($store->get($key, null));
 
             if ($event->eventType === self::GEAR_BROKEN_EVENT) {
                 $item = trim((string) ($event->payload['item'] ?? ''));
-                if ($item === '') {
+                if ($item === '' || $event->gamets <= $state['cleared_gamets']) {
                     continue;
                 }
-                $state = $store->get($key, null);
-                $items = is_array($state['items'] ?? null) ? $state['items'] : [];
-                if (!in_array($item, $items, true)) {
-                    $items[] = $item;
+                $known = array_column($state['items'], 'gamets', 'item');
+                $known[$item] = max($event->gamets, $known[$item] ?? 0);
+                $state['items'] = [];
+                foreach ($known as $name => $gamets) {
+                    $state['items'][] = ['item' => (string) $name, 'gamets' => $gamets];
                 }
-                $store->set($key, [
-                    'name' => $this->nameOf($context, $character),
-                    'items' => array_values($items),
-                    'fight_over' => false,
-                    'gamets' => $event->gamets,
-                ]);
+                $state['name'] = $this->nameOf($context, $character);
+                $store->set($key, $state);
                 continue;
             }
 
             // A new fight forgets the last one's gear; an ended fight is marked so prompts say it just ended.
             $phase = (string) ($event->payload['phase'] ?? '');
             if ($phase === 'started') {
-                $store->delete($key);
-            } elseif ($phase === 'ended') {
-                $state = $store->get($key, null);
-                if (is_array($state) && ($state['items'] ?? []) !== []) {
-                    $state['fight_over'] = true;
-                    $store->set($key, $state);
-                }
+                $store->set($key, self::clearedState($state, $event->gamets));
+            } elseif ($phase === 'ended' && $state['items'] !== []) {
+                $state['ended_gamets'] = max($state['ended_gamets'], $event->gamets);
+                $store->set($key, $state);
             }
         }
     }
 
     /**
      * Returns the broken_gear section: the equipment rules, who broke what this fight, and for a combat line of an
-     * NPC whose gear broke, the hint that it may mention it.
+     * NPC whose gear broke, the hint that it may mention it. With no broken gear in the current fight it is left out.
      *
      * @return list<string>
      */
     private function sectionLines(PluginContext $context, ContextSectionsPayload $turn): array
     {
+        $states = $this->currentStates($context, $turn->gamets);
+        if ($states === []) {
+            return [];
+        }
+
         $banter = $context->setting('combat_banter') === true;
         $lines = [];
         if ($banter) {
@@ -120,10 +121,9 @@ final class ChimBesPlugin implements PluginInterface
         }
         $lines[] = 'Never mention Breakable Equipment System, BES, meters, or other game mechanics.';
 
-        $states = $this->currentStates($context, $turn->gamets);
         foreach ($states as $state) {
             $line = 'Broken this fight for ' . $state['name'] . ': ' . self::formatItems($state['items']);
-            $lines[] = !empty($state['fight_over']) ? $line . ' (fight just ended).' : $line . '.';
+            $lines[] = $state['fight_over'] ? $line . ' (fight just ended).' : $line . '.';
         }
 
         $own = $turn->npcCharacterId === null ? null : ($states[self::KEY_PREFIX . $turn->npcCharacterId] ?? null);
@@ -141,7 +141,9 @@ final class ChimBesPlugin implements PluginInterface
 
     /**
      * Answers the after-battle turn the game half asks for with CHIM_API.RequestTurn: one short line about the
-     * ruined gear, then the speaker's list is cleared. Skips it when Comment After Battle Ends is off.
+     * ruined gear, then the speaker's list is cleared up to the turn's game time. Skips it when Comment After Battle
+     * Ends is off. The game itself skips the turn while the player is still fighting (it is asked for without
+     * inCombat); the list then stays until the next fight starts or it is two game hours old.
      */
     private function answerTurn(PluginContext $context, TurnRequestedPayload $turn): TurnRequestedPayload
     {
@@ -152,16 +154,17 @@ final class ChimBesPlugin implements PluginInterface
             return $turn->skip('after_battle_off');
         }
 
+        $store = $context->saveStore();
         $key = self::KEY_PREFIX . $turn->speakerCharacterId;
+        $state = self::storedState($store->get($key, null));
         $items = trim((string) ($turn->details['items'] ?? ''));
         if ($items === '') {
-            $state = $context->saveStore()->get($key, null);
-            $items = is_array($state) ? self::formatItems(is_array($state['items'] ?? null) ? $state['items'] : []) : '';
+            $items = self::formatItems(array_column($state['items'], 'item'));
         }
         if ($items === '') {
             return $turn->skip('no_broken_gear');
         }
-        $context->saveStore()->delete($key);
+        $store->set($key, self::clearedState($state, $turn->gamets));
 
         return $turn->speak(
             "The fight just ended. Your {$items} did not survive that fight. Make one short in-character comment about winning or surviving while complaining about that ruined gear. Do not mention mods, meters, or game menus.",
@@ -172,30 +175,72 @@ final class ChimBesPlugin implements PluginInterface
     /**
      * Returns the broken-gear lists of the loaded save that belong to the current fight, by store key.
      *
-     * @return array<string, array{name: string, items: list<string>, fight_over: bool, gamets: int}>
+     * @return array<string, array{name: string, items: list<string>, fight_over: bool}>
      */
     private function currentStates(PluginContext $context, int $gamets): array
     {
         $store = $context->saveStore();
         $states = [];
         foreach ($store->keys(self::KEY_PREFIX) as $key) {
-            $state = $store->get($key, null);
-            if (!is_array($state) || !is_array($state['items'] ?? null) || $state['items'] === []) {
+            $state = self::storedState($store->get($key, null));
+            if ($state['items'] === []) {
                 continue;
             }
-            $age = $gamets - (int) ($state['gamets'] ?? 0);
+            $last = max(array_column($state['items'], 'gamets'));
+            $age = $gamets - $last;
             if ($age < 0 || $age > self::STALE_GAMETS) {
                 continue;
             }
             $states[$key] = [
-                'name' => (string) ($state['name'] ?? 'Someone'),
-                'items' => array_values(array_map('strval', $state['items'])),
-                'fight_over' => !empty($state['fight_over']),
-                'gamets' => (int) $state['gamets'],
+                'name' => $state['name'],
+                'items' => array_column($state['items'], 'item'),
+                // A break after the last fight end belongs to a new fight, as in CHIM (Legacy).
+                'fight_over' => $state['ended_gamets'] >= $last,
             ];
         }
 
         return $states;
+    }
+
+    /**
+     * Reads one stored broken-gear list. Each item keeps the game time it broke; cleared_gamets is the game time of
+     * the last clear, and ended_gamets of the last fight end.
+     *
+     * @return array{name: string, items: list<array{item: string, gamets: int}>, cleared_gamets: int, ended_gamets: int}
+     */
+    private static function storedState(mixed $stored): array
+    {
+        $state = ['name' => 'Someone', 'items' => [], 'cleared_gamets' => 0, 'ended_gamets' => 0];
+        if (!is_array($stored)) {
+            return $state;
+        }
+        $state['name'] = (string) ($stored['name'] ?? 'Someone');
+        $state['cleared_gamets'] = (int) ($stored['cleared_gamets'] ?? 0);
+        $state['ended_gamets'] = (int) ($stored['ended_gamets'] ?? 0);
+        foreach (is_array($stored['items'] ?? null) ? $stored['items'] : [] as $entry) {
+            $item = is_array($entry) ? trim((string) ($entry['item'] ?? '')) : '';
+            if ($item !== '') {
+                $state['items'][] = ['item' => $item, 'gamets' => (int) ($entry['gamets'] ?? 0)];
+            }
+        }
+
+        return $state;
+    }
+
+    /**
+     * Returns a list cleared up to one game time. Items that broke later stay, and recordEvent refuses a late event
+     * of an earlier break.
+     *
+     * @param array{name: string, items: list<array{item: string, gamets: int}>, cleared_gamets: int, ended_gamets: int} $state
+     * @return array{name: string, items: list<array{item: string, gamets: int}>, cleared_gamets: int, ended_gamets: int}
+     */
+    private static function clearedState(array $state, int $gamets): array
+    {
+        $cleared = max($state['cleared_gamets'], $gamets);
+        $state['cleared_gamets'] = $cleared;
+        $state['items'] = array_values(array_filter($state['items'], static fn (array $entry): bool => $entry['gamets'] > $cleared));
+
+        return $state;
     }
 
     /**

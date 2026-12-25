@@ -145,6 +145,8 @@ Function NotifyAfterBattle(Actor akActor) Global
 	SendFightMarker(akActor, "ended")
 
 	; The game skips the turn while someone else talks; the server half skips it when Comment After Battle Ends is off.
+	; inCombat is False on purpose: CHIM also skips the turn while the player is still fighting, so a follower does not
+	; complain mid-battle. The server list then stays until the next fight starts or it is two game hours old.
 	If CHIM_API.GetPluginSettingBool("chim-bes", "after_battle", True)
 		CHIM_API.RequestTurn(akActor, "plugin.chim-bes.fight", "{\"phase\":\"ended\",\"items\":\"" + JsonText(itemList) + "\"}", False)
 	EndIf

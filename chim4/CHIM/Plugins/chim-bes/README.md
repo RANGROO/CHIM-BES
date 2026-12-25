@@ -11,12 +11,15 @@ Equipment System breaks their gear. Enemies are ignored.
 1. `bes_chim.psc` (in `Scripts/Source/` of this mod) sends `plugin.chim-bes.gear_broken` when gear breaks.
    NPCs see it as "Lydia's Iron Armor has broken." in their recent events.
 2. The server half keeps each actor's broken gear for the current fight in the save-aware store, so
-   loading an older save rewinds it.
-3. Every NPC prompt gets a `broken_gear` section: the equipment rules, who broke what this fight, and,
-   for a combat shout, idle line or companion comment of an NPC whose gear broke, a hint that it may
-   mention it.
+   loading an older save rewinds it. Events are recorded a few seconds later in the background. A late
+   or retried event of gear that broke before the list was cleared is not added back.
+3. While someone's gear is broken this fight, every NPC prompt gets a `broken_gear` section: the
+   equipment rules, who broke what this fight, and, for a combat shout, idle line or companion comment
+   of an NPC whose gear broke, a hint that it may mention it. With no broken gear the section is left out.
 4. When a follower with broken gear leaves combat, the game asks for an after-battle turn. The server
    half answers with one short line and clears that follower's list. A new fight clears it too.
+5. CHIM skips the after-battle turn while the player is still fighting, so a follower does not complain
+   mid-battle. That follower's list then stays until the next fight starts or it is two game hours old.
 
 ## Settings
 
