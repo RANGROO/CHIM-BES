@@ -65,8 +65,7 @@
     "fight": {
       "description": "A follower whose gear broke started a new fight or came out of one. Only keeps the broken-gear list.",
       "fields": {
-        "phase": {"type": "enum", "required": true, "options": ["started", "ended"], "description": "Whether the fight started or ended."},
-        "items": {"type": "string", "description": "The gear that broke in the fight, joined with commas and \"and\"."}
+        "phase": {"type": "enum", "required": true, "options": ["started", "ended"], "description": "Whether the fight started or ended."}
       },
       "roles": ["fighter"],
       "visible_to_npcs": false,

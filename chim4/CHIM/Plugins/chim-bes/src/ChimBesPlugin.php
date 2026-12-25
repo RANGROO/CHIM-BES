@@ -141,7 +141,7 @@ final class ChimBesPlugin implements PluginInterface
 
     /**
      * Answers the after-battle turn the game half asks for with CHIM_API.RequestTurn: one short line about the
-     * ruined gear, then the speaker's list is cleared. Skips it when After-Battle Comments is off.
+     * ruined gear, then the speaker's list is cleared. Skips it when Comment After Battle Ends is off.
      */
     private function answerTurn(PluginContext $context, TurnRequestedPayload $turn): TurnRequestedPayload
     {

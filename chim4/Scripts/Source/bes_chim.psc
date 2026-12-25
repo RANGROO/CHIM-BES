@@ -63,12 +63,12 @@ String Function JsonText(String asText) Global
 EndFunction
 
 ; Sends one plugin.chim-bes.fight marker for akActor. The server half uses it to start or close the actor's broken-gear list.
-Function SendFightMarker(Actor akActor, String asPhase, String asItems) Global
+Function SendFightMarker(Actor akActor, String asPhase) Global
 	Actor[] actors = new Actor[1]
 	actors[0] = akActor
 	String[] roles = new String[1]
 	roles[0] = "fighter"
-	CHIM_API.SendContextEvent("plugin.chim-bes.fight", actors, roles, "{\"phase\":\"" + asPhase + "\",\"items\":\"" + JsonText(asItems) + "\"}")
+	CHIM_API.SendContextEvent("plugin.chim-bes.fight", actors, roles, "{\"phase\":\"" + asPhase + "\"}")
 EndFunction
 
 Function RememberBrokenItem(Actor akActor, String asItemName) Global
@@ -142,9 +142,9 @@ Function NotifyAfterBattle(Actor akActor) Global
 	StorageUtil.SetFloatValue(akActor, "bes_ChimAfterBattleTime", now)
 
 	String itemList = JoinItemNames(names)
-	SendFightMarker(akActor, "ended", itemList)
+	SendFightMarker(akActor, "ended")
 
-	; The game skips the turn while someone else talks; the server half skips it when After-Battle Comments is off.
+	; The game skips the turn while someone else talks; the server half skips it when Comment After Battle Ends is off.
 	If CHIM_API.GetPluginSettingBool("chim-bes", "after_battle", True)
 		CHIM_API.RequestTurn(akActor, "plugin.chim-bes.fight", "{\"phase\":\"ended\",\"items\":\"" + JsonText(itemList) + "\"}", False)
 	EndIf
@@ -160,5 +160,5 @@ Function ClearBrokenThisCombat(Actor akActor) Global
 		Return
 	EndIf
 	StorageUtil.UnsetIntValue(akActor, "bes_ChimServerState")
-	SendFightMarker(akActor, "started", "")
+	SendFightMarker(akActor, "started")
 EndFunction
